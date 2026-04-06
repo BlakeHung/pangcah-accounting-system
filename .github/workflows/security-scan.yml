@@ -1,0 +1,85 @@
+name: Pangcah Security Scan
+
+on:
+  schedule:
+    - cron: '0 2 * * 1'  # Every Monday 02:00 UTC
+  workflow_dispatch:
+
+env:
+  DISCORD_WEBHOOK: ${{ secrets.DISCORD_WEBHOOK_SECURITY }}
+
+jobs:
+  dependency-audit:
+    name: Dependency Audit
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Python Dependency Audit
+        working-directory: backend-django
+        run: |
+          pip install pip-audit safety
+          pip-audit -r requirements.txt --output pip-audit.json --format json || true
+          safety check -r requirements.txt --json > safety-report.json || true
+
+      - name: Node.js Dependency Audit
+        working-directory: frontend
+        run: npm audit --json > npm-audit.json || true
+
+      - name: Upload Audit Reports
+        uses: actions/upload-artifact@v4
+        with:
+          name: dependency-audits
+          path: |
+            backend-django/pip-audit.json
+            backend-django/safety-report.json
+            frontend/npm-audit.json
+
+  owasp-zap:
+    name: OWASP ZAP Scan
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: OWASP ZAP Baseline Scan
+        uses: zaproxy/action-baseline@v0.14.0
+        with:
+          target: 'https://api.pangcah.app'
+          cmd_options: '-a -j'
+        continue-on-error: true
+
+  secret-scan:
+    name: Secret Detection
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: TruffleHog Secret Scan
+        uses: trufflesecurity/trufflehog@main
+        with:
+          extra_args: --only-verified
+        continue-on-error: true
+
+  report:
+    name: Security Report
+    needs: [dependency-audit, owasp-zap, secret-scan]
+    if: always()
+    runs-on: ubuntu-latest
+    steps:
+      - name: Generate Summary
+        run: |
+          echo "## Weekly Security Scan Report" >> $GITHUB_STEP_SUMMARY
+          echo "| Scan | Status |" >> $GITHUB_STEP_SUMMARY
+          echo "|------|--------|" >> $GITHUB_STEP_SUMMARY
+          echo "| Dependency Audit | ${{ needs.dependency-audit.result }} |" >> $GITHUB_STEP_SUMMARY
+          echo "| OWASP ZAP | ${{ needs.owasp-zap.result }} |" >> $GITHUB_STEP_SUMMARY
+          echo "| Secret Scan | ${{ needs.secret-scan.result }} |" >> $GITHUB_STEP_SUMMARY
+
+      - name: Notify Discord
+        if: env.DISCORD_WEBHOOK != ''
+        run: |
+          curl -X POST "$DISCORD_WEBHOOK" \
+            -H "Content-Type: application/json" \
+            -d "{\"embeds\":[{\"title\":\"Weekly Security Scan Complete\",\"description\":\"Dependency: ${{ needs.dependency-audit.result }}\\nOWASP ZAP: ${{ needs.owasp-zap.result }}\\nSecrets: ${{ needs.secret-scan.result }}\",\"color\":65280}]}"

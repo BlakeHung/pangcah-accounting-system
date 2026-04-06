@@ -52,6 +52,7 @@ MIDDLEWARE = [
     'django.contrib.auth.middleware.AuthenticationMiddleware',
     'django.contrib.messages.middleware.MessageMiddleware',
     'django.middleware.clickjacking.XFrameOptionsMiddleware',
+    'pangcah_accounting.middleware.mcp_auth.MCPAuthMiddleware',
 ]
 
 ROOT_URLCONF = 'pangcah_accounting.urls'
@@ -161,6 +162,10 @@ SPECTACULAR_SETTINGS = {
 AI_ENABLED = config('AI_ENABLED', default=False, cast=bool)
 OPENAI_API_KEY = config('OPENAI_API_KEY', default='')
 AI_MAX_REQUESTS_PER_DAY = config('AI_MAX_REQUESTS_PER_DAY', default=100, cast=int)
+
+# MCP & Discord Bot Integration
+MCP_INTERNAL_SECRET = config('MCP_INTERNAL_SECRET', default='')
+DISCORD_BOT_WEBHOOK_URL = config('DISCORD_BOT_WEBHOOK_URL', default='http://localhost:3002')
 
 # Logging
 LOGGING = {

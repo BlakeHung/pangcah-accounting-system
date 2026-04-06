@@ -8,6 +8,7 @@ from django.conf import settings
 from django.conf.urls.static import static
 from django.http import JsonResponse
 from drf_spectacular.views import SpectacularAPIView, SpectacularSwaggerView, SpectacularRedocView
+from pangcah_accounting.internal_api import internal_urlpatterns
 
 def api_root(request):
     return JsonResponse({
@@ -49,6 +50,9 @@ urlpatterns = [
     path('api/v1/dashboard/', include('apps.dashboard.urls')),
     path('api/v1/reports/', include('apps.reports.urls')),
     path('api/v1/monitoring/', include('apps.monitoring.urls')),
+
+    # Internal API (protected by MCPAuthMiddleware — requires X-MCP-Secret header)
+    path('api/internal/', include((internal_urlpatterns, 'internal'))),
 ]
 
 # Serve media files in development

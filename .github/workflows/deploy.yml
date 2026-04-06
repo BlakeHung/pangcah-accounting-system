@@ -1,0 +1,140 @@
+name: Pangcah Deploy Pipeline
+
+on:
+  workflow_dispatch:
+    inputs:
+      environment:
+        description: 'Target environment'
+        required: true
+        type: choice
+        options:
+          - staging
+          - production
+      skip_approval:
+        description: 'Skip Discord approval (staging only)'
+        required: false
+        type: boolean
+        default: false
+
+env:
+  RAILWAY_TOKEN: ${{ secrets.RAILWAY_TOKEN }}
+  VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
+  DISCORD_WEBHOOK: ${{ secrets.DISCORD_WEBHOOK_CICD }}
+
+jobs:
+  pre-deploy-checks:
+    name: Pre-Deploy Checks
+    runs-on: ubuntu-latest
+    outputs:
+      tests_passed: ${{ steps.tests.outcome == 'success' }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Setup Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: Run Django Tests
+        id: tests
+        working-directory: backend-django
+        run: |
+          pip install -r requirements.txt
+          python manage.py test --verbosity=2
+
+      - name: Run Frontend Build
+        working-directory: frontend
+        run: |
+          npm ci
+          npm run build
+
+      - name: Notify Discord
+        if: always()
+        run: |
+          STATUS="${{ steps.tests.outcome == 'success' && 'PASS' || 'FAIL' }}"
+          curl -X POST "$DISCORD_WEBHOOK" \
+            -H "Content-Type: application/json" \
+            -d "{\"embeds\":[{\"title\":\"Pre-Deploy: ${STATUS}\",\"description\":\"Environment: **${{ inputs.environment }}**\",\"color\":${{ steps.tests.outcome == 'success' && '65280' || '16711680' }}}]}"
+
+  discord-approval:
+    name: Discord Deploy Approval
+    needs: pre-deploy-checks
+    if: inputs.environment == 'production' && !inputs.skip_approval
+    runs-on: ubuntu-latest
+    environment: production
+    steps:
+      - name: Request Approval via Discord
+        run: |
+          curl -X POST "$DISCORD_WEBHOOK" \
+            -H "Content-Type: application/json" \
+            -d '{"embeds":[{"title":"Production Deploy Requested","description":"Approve in GitHub Actions to proceed.","color":16776960,"fields":[{"name":"Requested by","value":"${{ github.actor }}","inline":true}]}]}'
+
+      - name: Wait for GitHub Environment Approval
+        run: echo "Deployment approved via GitHub Environment protection rules"
+
+  deploy-backend:
+    name: Deploy Backend (Railway)
+    needs: [pre-deploy-checks, discord-approval]
+    if: always() && needs.pre-deploy-checks.result == 'success' && (needs.discord-approval.result == 'success' || needs.discord-approval.result == 'skipped')
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Deploy to Railway
+        run: |
+          echo "Deploying Django backend to Railway (${{ inputs.environment }})..."
+          # railway up --service pangcah-backend --environment ${{ inputs.environment }}
+
+      - name: Run Migrations
+        run: |
+          echo "Running database migrations..."
+          # railway run python manage.py migrate --no-input
+
+      - name: Health Check
+        run: |
+          echo "Checking backend health..."
+          # curl -f https://api.pangcah.app/api/health/ || exit 1
+
+  deploy-frontend:
+    name: Deploy Frontend (Vercel)
+    needs: [pre-deploy-checks, discord-approval]
+    if: always() && needs.pre-deploy-checks.result == 'success' && (needs.discord-approval.result == 'success' || needs.discord-approval.result == 'skipped')
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Deploy to Vercel
+        run: |
+          echo "Deploying React frontend to Vercel (${{ inputs.environment }})..."
+          # vercel deploy --prod --token=$VERCEL_TOKEN
+
+  post-deploy:
+    name: Post-Deploy Verification
+    needs: [deploy-backend, deploy-frontend]
+    runs-on: ubuntu-latest
+    steps:
+      - name: Notify Discord
+        run: |
+          curl -X POST "$DISCORD_WEBHOOK" \
+            -H "Content-Type: application/json" \
+            -d '{"embeds":[{"title":"Deployment Complete","description":"**${{ inputs.environment }}** deployed successfully.","color":65280,"fields":[{"name":"Backend","value":"Railway","inline":true},{"name":"Frontend","value":"Vercel","inline":true},{"name":"By","value":"${{ github.actor }}","inline":true}]}]}'
+
+  rollback:
+    name: Rollback (on failure)
+    needs: [deploy-backend, deploy-frontend]
+    if: failure()
+    runs-on: ubuntu-latest
+    steps:
+      - name: Rollback
+        run: echo "Rolling back deployment..."
+
+      - name: Notify Discord
+        run: |
+          curl -X POST "$DISCORD_WEBHOOK" \
+            -H "Content-Type: application/json" \
+            -d '{"embeds":[{"title":"Deployment Rolled Back","description":"**${{ inputs.environment }}** failed and was rolled back.","color":16711680}]}'

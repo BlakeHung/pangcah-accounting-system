@@ -1,0 +1,11 @@
+{
+  "mcpServers": {
+    "pangcah-ts": {
+      "command": "node",
+      "args": ["pangcah-mcp-ts/dist/index.js"]
+    },
+    "pangcah-rust": {
+      "command": "./pangcah-mcp-rust/target/release/pangcah-mcp"
+    }
+  }
+}
