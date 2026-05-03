@@ -1,0 +1,10 @@
+reviews:
+  auto_review:
+    enabled: true
+  path_filters:
+    - "!**/node_modules/**"
+    - "!**/dist/**"
+    - "!**/build/**"
+    - "!**/migrations/**"
+    - "!**/__pycache__/**"
+    - "!**/db.sqlite3"
